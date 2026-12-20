@@ -1,0 +1,5 @@
+#!/bin/bash
+# For the Windows watcher: prints "DIR <newest run>" then that run's output from line $1+1 on.
+d=$(ls -td /home/agent/runs/*/ 2>/dev/null | head -1)
+[ -z "$d" ] && { echo "DIR none"; exit; }
+echo "DIR $d"; tail -n +"$(( ${1:-0} + 1 ))" "$d.run.out" 2>/dev/null | cut -c1-400

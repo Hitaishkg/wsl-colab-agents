@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Text summary of the agent's internet use for the Windows monitor. No content, only sites and byte counts."""
+import collections, json, sys, time
+rows = int(sys.argv[1]) if len(sys.argv) > 1 else 15
+try:
+    lines = open("/var/log/agent-egress/egress.jsonl").read().splitlines()
+except FileNotFoundError:
+    print("(no connections logged yet)"); sys.exit()
+def mb(b):
+    b = b or 0
+    return f"{b/1048576:.1f} MB" if b >= 1048576 else f"{b/1024:.0f} KB" if b >= 1024 else f"{b} B"
+recs = [json.loads(l) for l in lines if l.strip()]
+for r in recs[-rows:]:
+    flag = "" if r["verdict"] == "ok" else "  <-- " + r["verdict"]
+    print(f'{r["ts"][11:19]}  {(str(r["host"]) + ":" + str(r["port"]))[:44]:<44} up {mb(r.get("up")):>8}  down {mb(r.get("down")):>8}{flag}')
+today = time.strftime("%Y-%m-%d")
+t = [r for r in recs if r["ts"].startswith(today)]
+by = collections.defaultdict(lambda: [0, 0, 0])
+for r in t:
+    s = by[r["host"]]; s[0] += r.get("up") or 0; s[1] += r.get("down") or 0; s[2] += 1
+print("\n-- Today: most data SENT out, by site (watch this for leaks) --")
+for h, (u, d, n) in sorted(by.items(), key=lambda kv: -kv[1][0])[:5]:
+    print(f"{str(h)[:44]:<44} sent {mb(u):>8}  received {mb(d):>8}  {n} connections")
+bad = sum(1 for r in t if r["verdict"] != "ok")
+print(f"\nConnections today: {len(t)}   blocked or failed: {bad}")

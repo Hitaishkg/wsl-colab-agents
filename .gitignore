@@ -1,0 +1,5 @@
+_staging/
+*.tar
+*.sha256
+logs/
+__pycache__/

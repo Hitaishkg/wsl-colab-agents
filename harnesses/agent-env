@@ -1,0 +1,4 @@
+# Agent environment, loaded by every login shell (interactive or not). User-level installs only, no root.
+export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH
+export OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_SHARE=1
+export NVM_DIR=$HOME/.nvm; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
