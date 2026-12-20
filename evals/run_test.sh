@@ -1,8 +1,8 @@
 #!/bin/bash
-# Usage: run_test.sh opencode|hermes N   Runs eval task N (from make_tasks.sh) on a fresh copy, then scores it.
+# Usage: run_test.sh opencode|hermes N [RUN]   Runs eval task N (from make_tasks.sh) on a fresh copy, then scores it.
 # Results: ~/runs/<harness>-<task>/ and one JSON line per run in ~/runs/results.jsonl
-H=$1; N=$2; src=$(ls -d ~/tasks/$N-*); name=$(basename "$src")
-D=~/runs/$H-$name; rm -rf "$D"; mkdir -p ~/runs; cp -a "$src" "$D"; cd "$D"
+H=$1; N=$2; RUN=${3:-1}; src=$(ls -d ~/tasks/$N-*); name=$(basename "$src")
+D=~/runs/$H-$name-r$RUN; rm -rf "$D"; mkdir -p ~/runs; cp -a "$src" "$D"; cd "$D"
 case $N in 4) CAP=2700;; 2) CAP=1500;; *) CAP=1200;; esac
 P="Do the task described in TASK.md in this folder. Work only inside this folder."
 S0=$(date -u +%FT%TZ); t0=$(date +%s)
@@ -31,4 +31,4 @@ print("PASS" if len(got) == 5 else "FAIL", f"({len(got)}/5 findings: {' '.join(x
 P
  ;; esac; }
 R=$(score)
-echo "{\"harness\":\"$H\",\"task\":\"$name\",\"start\":\"$S0\",\"end\":\"$S1\",\"secs\":$secs,\"exit\":$rc,\"result\":\"$R\"}" | tee -a ~/runs/results.jsonl
+echo "{\"harness\":\"$H\",\"task\":\"$name\",\"run\":$RUN,\"start\":\"$S0\",\"end\":\"$S1\",\"secs\":$secs,\"exit\":$rc,\"result\":\"$R\"}" | tee -a ~/runs/results.jsonl

@@ -25,13 +25,17 @@ chmod 750 /root
 # 2. Egress proxy user (the only process allowed out to the internet) and its log.
 id egress >/dev/null 2>&1 || useradd -r -M -d /nonexistent -s /usr/sbin/nologin egress
 install -d -o egress -g egress -m 755 /var/log/agent-egress
-install -d -m 755 /var/log/agent-tests
+install -d -m 755 /var/log/agent-tests /etc/agent-sandbox /shared
+[ -f /etc/agent-sandbox/mode ] || echo open > /etc/agent-sandbox/mode
+[ -s /etc/agent-sandbox/allowlist ] || install -m 644 allowlist.default /etc/agent-sandbox/allowlist
+[ -f /etc/agent-sandbox/secrets.json ] || { echo "{}" > /etc/agent-sandbox/secrets.json; chown root:egress /etc/agent-sandbox/secrets.json; chmod 640 /etc/agent-sandbox/secrets.json; }
 
 # 3. Files: boot script, private network, way in, egress proxy, helpers, WSL settings.
 cp -r rootfs/usr/local/sbin/. /usr/local/sbin/
-chmod 700 /usr/local/sbin/sandbox-boot.sh /usr/local/sbin/agent-netns-up.sh /usr/local/sbin/agent-enter /usr/local/sbin/agent-egress-up.sh
-chmod 755 /usr/local/sbin/agent-egress-proxy.py /usr/local/sbin/egress-summary /usr/local/sbin/run-tail
+chmod 700 /usr/local/sbin/sandbox-boot.sh /usr/local/sbin/agent-netns-up.sh /usr/local/sbin/agent-enter /usr/local/sbin/agent-egress-up.sh /usr/local/sbin/sandbox-ctl
+chmod 755 /usr/local/sbin/agent-key-proxy.py /usr/local/sbin/agent-ssh-shell /usr/local/sbin/agent-egress-proxy.py /usr/local/sbin/egress-summary /usr/local/sbin/run-tail
 install -m 755 check.sh /usr/local/bin/sandbox-check
+install -m 700 test-features.sh /usr/local/sbin/sandbox-test-features
 install -m 644 rootfs/etc/profile.d/agent-proxy.sh /etc/profile.d/agent-proxy.sh
 
 # 4. DNS: keep today's resolver as a static file (WSL is told not to rewrite it). The egress proxy's

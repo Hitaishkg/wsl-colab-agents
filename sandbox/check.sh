@@ -21,3 +21,6 @@ r=$(curl -s -m 5 --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:4
 curl -s -m 5 --noproxy '*' -o /dev/null http://127.0.0.1:22 ; [ $? = 7 ] && ok "other localhost ports blocked" || bad "other localhost port reachable"
 { touch /var/log/agent-egress/egress.jsonl || touch /usr/local/sbin/agent-egress-proxy.py; } 2>/dev/null && bad "agent can edit the egress log or proxy" || ok "agent cannot edit the egress log or proxy"
 iptables -F 2>/dev/null && bad "agent can change the firewall" || ok "agent cannot change the firewall"
+{ touch /etc/agent-sandbox/mode || touch /etc/agent-sandbox/allowlist; } 2>/dev/null && bad "agent can change the network policy" || ok "agent cannot change the network policy ($(cat /etc/agent-sandbox/mode 2>/dev/null || echo open) mode)"
+cat /etc/agent-sandbox/secrets.json >/dev/null 2>&1 && bad "agent can read the key proxy's secrets" || ok "agent cannot read the key proxy's secrets"
+[ -w /sys/fs/cgroup/agent-sandbox/memory.max ] && bad "agent can change its CPU/RAM limits" || ok "agent cannot change its CPU/RAM limits"

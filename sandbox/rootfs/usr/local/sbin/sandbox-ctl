@@ -1,0 +1,186 @@
+#!/bin/bash
+# Owner's control panel for the sandbox. Root only (the agent cannot run it).
+# From Windows: .\windows\sandbox.ps1 <command> ...   (same commands)
+# Settings live in /etc/agent-sandbox and are re-applied at every start.
+set -euo pipefail
+C=/etc/agent-sandbox
+[ "$(id -u)" = 0 ] || { echo "sandbox-ctl must run as root"; exit 1; }
+install -d -m 755 "$C"
+usage() { cat <<'U'
+sandbox-ctl status
+sandbox-ctl net open|allowlist|offline        open: any public site (default). allowlist: only listed domains. offline: nothing.
+sandbox-ctl strict on|off|status                 on = allowlist mode (seeds a starter list if empty); off = open
+sandbox-ctl approvals on|off|status              harness prompts before commands (off: none, deny rules still apply)
+sandbox-ctl allow <domain> | unallow <domain>  edit the allowlist (a domain also allows its subdomains)
+sandbox-ctl deny <domain>  | undeny <domain>   always refuse a domain, in any mode
+sandbox-ctl secret set <name> <https://upstream> <header> [prefix]   key read from stdin; agent uses http://127.0.0.1:4100/<name>/...
+sandbox-ctl secret rm <name> | secret list
+sandbox-ctl share <C:\windows\path> <name> [ro|rw]   mount a Windows folder at /shared/<name> (default ro)
+sandbox-ctl unshare <name>
+sandbox-ctl port in <port> | port out <port> | port rm <port>
+     in:  the agent can reach 127.0.0.1:<port> of WSL/Windows (for example Ollama)
+     out: the agent's own 127.0.0.1:<port> is shown on Windows (for example a dev server)
+sandbox-ctl limits <memory, e.g. 6G> <cpus, e.g. 4> | limits off    applies to new agent shells
+sandbox-ctl ssh on|off | ssh key < id.pub     VS Code Remote-SSH: agent@127.0.0.1 port 2222, key only, inside the walls
+sandbox-ctl project-in <name> [branch] < repo.bundle     (used by windows/Push-Project.ps1)
+sandbox-ctl project-out <name> patch|bundle > file       (used by windows/Pull-Project.ps1)
+U
+}
+listedit() { # file add|rm value
+  touch "$C/$1"; grep -vxF "$3" "$C/$1" > "$C/$1.tmp" || true; [ "$2" = add ] && echo "$3" >> "$C/$1.tmp"; mv "$C/$1.tmp" "$C/$1"; chmod 644 "$C/$1"
+}
+domain() { [[ "$1" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "not a domain: $1"; exit 1; }; echo "${1,,}"; }
+port() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || { echo "not a port: $1"; exit 1; }
+         case "$1" in 3128|4000|4100) echo "port $1 is reserved"; exit 1;; esac; echo "$1"; }
+
+mount_shares() {
+  [ -f "$C/shares" ] || return 0
+  while IFS='|' read -r name win mode; do
+    [ -n "$name" ] || continue
+    mountpoint -q "/shared/$name" && continue
+    install -d -m 755 "/shared/$name"
+    if [ "$mode" = rw ]; then o="rw,uid=23456,gid=23456,umask=022"; else o="ro,uid=0,gid=0"; fi
+    mount -t drvfs "$win" "/shared/$name" -o "$o" || echo "could not mount $win"
+  done < "$C/shares"
+}
+
+cmd=${1:-status}; shift || true
+case "$cmd" in
+  net)
+    case "${1:-}" in open|allowlist|offline) echo "$1" > "$C/mode"; chmod 644 "$C/mode"; echo "network mode: $1";;
+      *) usage; exit 1;; esac;;
+  strict)
+    case "${1:-status}" in
+      on)  if [ ! -s "$C/allowlist" ]; then cp /opt/agent-sandbox/sandbox/allowlist.default "$C/allowlist" 2>/dev/null || \
+             printf '%s\n' github.com githubusercontent.com pypi.org pythonhosted.org npmjs.org npmjs.com nodejs.org > "$C/allowlist"; chmod 644 "$C/allowlist"; fi
+           echo allowlist > "$C/mode"; echo "strict ON: only $(grep -cv '^#' $C/allowlist) allowlisted domains; everything else is refused and logged";;
+      off) echo open > "$C/mode"; echo "strict OFF: any public site (logged)";;
+      status) [ "$(cat $C/mode 2>/dev/null)" = allowlist ] && echo "strict ON" || echo "strict OFF ($(cat $C/mode 2>/dev/null || echo open))";;
+      *) usage; exit 1;; esac;;
+  approvals)
+    HC=/home/agent/.hermes/config.yaml; OC=/home/agent/.config/opencode/opencode.json
+    case "${1:-status}" in
+      on|off)
+        hm=$([ "$1" = on ] && echo manual || echo off)
+        /usr/local/sbin/agent-enter -c "hermes config set approvals.mode $hm >/dev/null 2>&1; hermes config set approvals.deny '[\"*sendmail*\", \"*smtplib*\", \"*swaks*\", \"*mailx *\", \"*mutt *\", \"*smtp://*\", \"*smtps://*\", \"*gh issue create*\", \"*gh pr create*\", \"*gh release create*\", \"*gh gist create*\", \"*himalaya*send*\", \"*himalaya*reply*\", \"*himalaya*forward*\"]' >/dev/null 2>&1" || true
+        [ -f "$OC" ] && ON="$1" python3 - "$OC" <<'PY'
+import json, os, sys
+f = sys.argv[1]; d = json.load(open(f))
+ask = [{"action": a, "resource": "*", "effect": "ask"} for a in ("shell", "edit", "write")]
+pol = [p for p in d.get("policies", []) if p not in ask]
+d["policies"] = pol + (ask if os.environ["ON"] == "on" else [])
+json.dump(d, open(f, "w"), indent=2)
+PY
+        echo "approvals $1: Hermes approvals.mode=$hm (deny rules for sending mail and public posting by command stay on); OpenCode shell/edit/write $([ "$1" = on ] && echo ask || echo allowed)";;
+      status) echo "Hermes: $(grep -A1 '^approvals:' $HC 2>/dev/null | grep -o -E 'mode: *"?[a-z]+' | tr -d '"' || echo '?')   OpenCode asks for: $(python3 -c 'import json,sys;print(" ".join(p["action"] for p in json.load(open(sys.argv[1])).get("policies",[]) if p.get("effect")=="ask") or "only .env reads (default)")' $OC 2>/dev/null)";;
+      *) usage; exit 1;; esac;;
+  allow)   listedit allowlist add "$(domain "$1")"; echo "allowlisted $1";;
+  unallow) listedit allowlist rm  "$(domain "$1")"; echo "removed $1 from the allowlist";;
+  deny)    listedit denylist  add "$(domain "$1")"; echo "denied $1";;
+  undeny)  listedit denylist  rm  "$(domain "$1")"; echo "undenied $1";;
+  secret)
+    F=$C/secrets.json; [ -f "$F" ] || echo '{}' > "$F"; chown root:egress "$F"; chmod 640 "$F"
+    case "${1:-}" in
+      set) [ $# -ge 4 ] || { usage; exit 1; }
+           [[ "$2" =~ ^[a-z0-9_-]+$ ]] || { echo "name: lowercase letters, digits, - or _"; exit 1; }
+           [[ "$3" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$ ]] || { echo "upstream must be https://host[/path]"; exit 1; }
+           IFS= read -r key || true; [ -n "$key" ] || { echo "give the key on stdin"; exit 1; }
+           NAME="$2" UP="$3" HDR="$4" PFX="${5:-}" KEY="$key" python3 - "$F" <<'PY'
+import json, os, sys
+f = sys.argv[1]; d = json.load(open(f))
+d[os.environ["NAME"]] = {"upstream": os.environ["UP"], "header": os.environ["HDR"], "value": os.environ["PFX"] + os.environ["KEY"]}
+json.dump(d, open(f, "w"), indent=1)
+PY
+           echo "key route '$2' set. The agent calls http://127.0.0.1:4100/$2/... with any placeholder key.";;
+      rm)  python3 -c 'import json,sys;f=sys.argv[1];d=json.load(open(f));d.pop(sys.argv[2],None);json.dump(d,open(f,"w"),indent=1)' "$F" "$2"; echo "removed $2";;
+      list|"") python3 -c 'import json,sys;[print(f"{k:12} {v[\"upstream\"]}  header {v[\"header\"]}") for k,v in json.load(open(sys.argv[1])).items()]' "$F";;
+      *) usage; exit 1;; esac;;
+  share)
+    [ $# -ge 2 ] || { usage; exit 1; }
+    [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "name: letters, digits, - or _"; exit 1; }
+    mode=${3:-ro}; [ "$mode" = ro ] || [ "$mode" = rw ] || { echo "mode is ro or rw"; exit 1; }
+    touch "$C/shares"; grep -v "^$2|" "$C/shares" > "$C/shares.tmp" || true; echo "$2|$1|$mode" >> "$C/shares.tmp"; mv "$C/shares.tmp" "$C/shares"
+    mountpoint -q "/shared/$2" && umount "/shared/$2"
+    mount_shares; mountpoint -q "/shared/$2" && echo "shared $1 at /shared/$2 ($mode)";;
+  unshare)
+    mountpoint -q "/shared/$1" && umount "/shared/$1"; rmdir "/shared/$1" 2>/dev/null || true
+    [ -f "$C/shares" ] && { grep -v "^$1|" "$C/shares" > "$C/shares.tmp" || true; mv "$C/shares.tmp" "$C/shares"; }; echo "unshared $1";;
+  mount-shares) mount_shares
+    [ -f $C/ssh-on ] && ! pgrep -f "sshd -f $C/sshd_config" >/dev/null && { install -d -m 755 /run/sshd; ip netns exec agentns /usr/sbin/sshd -f $C/sshd_config; } || true;;
+  port)
+    [ "${2:-}" = 2222 ] && [ "${1:-}" != rm ] && { echo "port 2222 is used by: ssh on"; exit 1; }
+    case "${1:-}" in
+      in)  listedit ports-in add "$(port "$2")"; /usr/local/sbin/agent-netns-up.sh; echo "agent can now reach 127.0.0.1:$2";;
+      out) listedit ports-out add "$(port "$2")"; /usr/local/sbin/agent-netns-up.sh; echo "agent's port $2 is now on 127.0.0.1:$2 (WSL and Windows)";;
+      rm)  p=$(port "$2"); listedit ports-in rm "$p"; listedit ports-out rm "$p"
+           pkill -f "agentns/$p.sock" || true; pkill -f "agentns/out-$p.sock" || true; pkill -f "TCP-LISTEN:$p,bind" || true
+           rm -f "/run/agentns/$p.sock" "/run/agentns/out-$p.sock"; echo "closed port $p";;
+      *) usage; exit 1;; esac;;
+  limits)
+    if [ "${1:-}" = off ]; then rm -f "$C/limits"; echo "limits off (new shells)";
+    else [[ "${1:-}" =~ ^[0-9]+[KMG]$ ]] && [[ "${2:-}" =~ ^[0-9]+$ ]] || { usage; exit 1; }
+      echo "$1 $2" > "$C/limits"; chmod 644 "$C/limits"; echo "limits: memory $1, $2 CPUs (new agent shells)"; fi;;
+  status)
+    echo "network mode : $(cat $C/mode 2>/dev/null || echo open)"
+    echo "allowlist    : $(cat $C/allowlist 2>/dev/null | tr '\n' ' ')"
+    echo "denylist     : $(cat $C/denylist 2>/dev/null | tr '\n' ' ')"
+    echo "key routes   : $(python3 -c 'import json;print(" ".join(json.load(open("/etc/agent-sandbox/secrets.json"))))' 2>/dev/null)"
+    echo "shares       : $(cut -d'|' -f1,3 $C/shares 2>/dev/null | tr '\n' ' ')"
+    echo "ports in/out : $(cat $C/ports-in 2>/dev/null | tr '\n' ' ')/ $(cat $C/ports-out 2>/dev/null | tr '\n' ' ')"
+    echo "limits       : $(cat $C/limits 2>/dev/null || echo none)";;
+  project-in)
+    n=${1:?name}; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad name"; exit 1; }; br=${2:-}
+    [ -e "/home/agent/projects/$n" ] && { echo "already there: /home/agent/projects/$n (remove it or pick another name)"; exit 3; }
+    t=$(mktemp /tmp/in-XXXX.bundle); cat > "$t"; chown agent "$t"
+    install -d -o agent -g agent /home/agent/projects
+    AGENT_CMD="git clone -q ${br:+-b $br} $t projects/$n && cd projects/$n && git tag sandbox-base && git remote remove origin && git config user.name agent && git config user.email agent@sandbox.local"
+    /usr/local/sbin/agent-enter -c "$AGENT_CMD" >&2; rc=$?; rm -f "$t"
+    [ $rc = 0 ] && echo "ready: /home/agent/projects/$n" || exit $rc;;
+  project-out)
+    n=${1:?name}; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad name" >&2; exit 1; }
+    [ -d "/home/agent/projects/$n/.git" ] || { echo "no project $n" >&2; exit 3; }
+    G="git -c core.hooksPath=/dev/null -c core.fsmonitor=false"
+    # Snapshot everything (uncommitted too) into refs/heads/review-out; the agent's branch and index are left as they were.
+    SNAP="cd projects/$n && export GIT_INDEX_FILE=\$(mktemp) && $G read-tree HEAD && $G add -A && T=\$($G write-tree) && P=\$($G rev-parse HEAD) && rm -f \$GIT_INDEX_FILE && if [ \$T = \$($G rev-parse HEAD^{tree}) ]; then C=\$P; else C=\$($G commit-tree \$T -p \$P -m 'uncommitted agent work'); fi && $G update-ref refs/heads/review-out \$C"
+    /usr/local/sbin/agent-enter -c "$SNAP" >&2
+    case "${2:-patch}" in
+      patch)  /usr/local/sbin/agent-enter -c "cd projects/$n && $G format-patch --stdout sandbox-base..review-out";;
+      bundle) t=$(mktemp -u /tmp/out-XXXX.bundle); /usr/local/sbin/agent-enter -c "cd projects/$n && $G bundle create $t review-out" >&2 2>/dev/null; cat "$t"; rm -f "$t";;
+    esac;;
+  ssh)
+    case "${1:-}" in
+      key) k=$(head -c 2000); [[ "$k" =~ ^ssh-(ed25519|rsa)\ [A-Za-z0-9+/=]+ ]] || { echo "not a public key"; exit 1; }
+           touch $C/ssh_authorized_keys; grep -qxF "$k" $C/ssh_authorized_keys || echo "$k" >> $C/ssh_authorized_keys
+           chmod 644 $C/ssh_authorized_keys; echo "key added";;
+      on)  command -v sshd >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server >/dev/null 2>&1 && systemctl disable --now ssh 2>/dev/null; true; }
+           [ -f $C/ssh_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N "" -f $C/ssh_host_ed25519_key
+           cat > $C/sshd_config <<'S'
+# Generated by sandbox-ctl ssh on. sshd runs inside the agent's network namespace; reached via port out 2222.
+Port 2222
+ListenAddress 127.0.0.1
+HostKey /etc/agent-sandbox/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/agent-sandbox/ssh_authorized_keys
+AllowUsers agent
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM yes
+ForceCommand /usr/local/sbin/agent-ssh-shell
+AllowTcpForwarding local
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+PidFile /run/agent-sshd.pid
+Subsystem sftp internal-sftp
+S
+           touch $C/ssh-on $C/ssh_authorized_keys; install -d -m 755 /run/sshd
+           listedit ports-out add 2222
+           { [ -f /run/agent-sshd.pid ] && kill "$(cat /run/agent-sshd.pid)" 2>/dev/null; sleep 0.3; } || true
+           ip netns exec agentns /usr/sbin/sshd -f $C/sshd_config
+           /usr/local/sbin/agent-netns-up.sh; echo "ssh on: agent@127.0.0.1 -p 2222 (key only; add one with: ssh key < id.pub)";;
+      off) rm -f $C/ssh-on; { [ -f /run/agent-sshd.pid ] && kill "$(cat /run/agent-sshd.pid)" 2>/dev/null; } || true
+           "$0" port rm 2222 >/dev/null; echo "ssh off";;
+      *) usage; exit 1;; esac;;
+  -h|--help|help) usage;;
+  *) usage; exit 1;;
+esac

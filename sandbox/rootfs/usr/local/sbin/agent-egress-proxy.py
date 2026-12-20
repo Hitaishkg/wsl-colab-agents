@@ -6,12 +6,53 @@ loopback, private, link-local or other non-public addresses, so the agent cannot
 Ubuntu, Windows or the home network through it. One JSON line per connection goes to
 /var/log/agent-egress/egress.jsonl: time, host, port, method, verdict, bytes up/down, seconds.
 Contents are never logged (HTTPS is end-to-end encrypted anyway).
+
+Policy (root-owned, re-read when changed; set it with: sandbox-ctl net ...):
+  /etc/agent-sandbox/mode       open (default) | allowlist | offline
+  /etc/agent-sandbox/allowlist  one domain per line; also allows its subdomains (used in allowlist mode)
+  /etc/agent-sandbox/denylist   one domain per line; always refused, in any mode
 """
 import ipaddress, json, os, socket, threading, time
 from socketserver import ThreadingTCPServer, StreamRequestHandler
 
 LOG = "/var/log/agent-egress/egress.jsonl"
+POLICY = "/etc/agent-sandbox"
 lock = threading.Lock()
+_cache = {}
+
+
+def _read(name, default=""):
+    path = os.path.join(POLICY, name)
+    try:
+        m = os.stat(path).st_mtime
+    except OSError:
+        return default
+    if _cache.get(name, (None,))[0] != m:
+        with open(path) as f:
+            _cache[name] = (m, f.read())
+    return _cache[name][1]
+
+
+def _domains(name):
+    return [l.strip().lower().lstrip("*.").rstrip(".") for l in _read(name).splitlines()
+            if l.strip() and not l.lstrip().startswith("#")]
+
+
+def _match(host, domains):
+    h = host.lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in domains)
+
+
+def policy_verdict(host):
+    """None if allowed by policy, else the reason it is refused."""
+    mode = (_read("mode", "open").strip() or "open").lower()
+    if mode == "offline":
+        return "blocked-offline"
+    if _match(host, _domains("denylist")):
+        return "blocked-denylist"
+    if mode == "allowlist" and not _match(host, _domains("allowlist")):
+        return "blocked-not-allowlisted"
+    return None
 
 
 def log(**rec):
@@ -80,6 +121,10 @@ class Handler(StreamRequestHandler):
             host, _, port = hostport.partition(":")
             port = port or "80"
         host = host.strip("[]")
+        why = policy_verdict(host)
+        if why:
+            log(host=host, port=port, method=method, verdict=why)
+            return self.reply(403, "Blocked by sandbox policy")
         try:
             port = int(port)
             addrs, bad = public_addrs(host, port)

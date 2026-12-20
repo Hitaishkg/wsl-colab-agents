@@ -1,9 +1,20 @@
 #!/bin/bash
 # The way in: a login shell as "agent" inside its private network.  Usage: agent-enter [-c "command"]
+# Every command run as the agent (including by the Windows helper scripts) goes through here.
 [ "$(id -u)" = 0 ] || { echo "run as root: wsl -d agent-sandbox -u root -- agent-enter"; exit 1; }
 /usr/local/sbin/agent-netns-up.sh
 cd /home/agent
-printf "\n  Agent sandbox: you are \"agent\" (no root). Internet: open, logged. Type opencode or hermes.\n\n"
+# Optional CPU/RAM limits (sandbox-ctl limits): this shell and everything it starts go into one cgroup.
+LIM=""
+if [ -f /etc/agent-sandbox/limits ] && read -r MEM CPUS < /etc/agent-sandbox/limits; then
+  G=/sys/fs/cgroup/agent-sandbox
+  mkdir -p "$G" && echo "+memory +cpu" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+  if echo "$MEM" > "$G/memory.max" && echo "$((CPUS * 100000)) 100000" > "$G/cpu.max" && echo $$ > "$G/cgroup.procs"; then
+    echo 0 > "$G/memory.swap.max" 2>/dev/null; LIM=" Limits: $MEM RAM, $CPUS CPUs."
+  else LIM=" (limits could not be applied)"; fi
+fi
+MODE=$(cat /etc/agent-sandbox/mode 2>/dev/null || echo open)
+[ -t 1 ] && printf "\n  Agent sandbox: you are \"agent\" (no root). Internet: %s, logged.%s Type opencode or hermes.\n\n" "$MODE" "$LIM"
 exec ip netns exec agentns setpriv --reuid=23456 --regid=23456 --init-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
   env -i HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
   PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin bash -l "$@"

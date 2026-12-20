@@ -9,6 +9,7 @@ for T in iptables ip6tables; do
 done
 iptables -A AGENT_OUT -o lo -p tcp -d 127.0.0.1 --dport 3128 -j ACCEPT   # egress proxy
 iptables -A AGENT_OUT -o lo -p tcp -d 127.0.0.1 --dport 4000 -j ACCEPT   # logging proxy to the model
+iptables -A AGENT_OUT -o lo -p tcp -d 127.0.0.1 --dport 4100 -j ACCEPT   # key proxy
 iptables -A AGENT_OUT -j REJECT
 ip6tables -A AGENT_OUT -j REJECT
 # /etc/resolv.conf is a static file (generateResolvConf = false)
@@ -16,3 +17,4 @@ mount --make-rprivate /mnt/wsl && mount -t tmpfs -o size=1m,mode=755 none /mnt/w
 mountpoint -q /mnt/wslg && umount -l /mnt/wslg 2>/dev/null
 /usr/local/sbin/agent-egress-up.sh
 /usr/local/sbin/agent-netns-up.sh
+/usr/local/sbin/agent-netns-up.sh; /usr/local/sbin/sandbox-ctl mount-shares >/dev/null 2>&1 || true   # shared Windows folders, optional sshd

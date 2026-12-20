@@ -1,0 +1,3 @@
+#!/bin/sh
+# Strict mode switch from your normal WSL distro (same as windows\agent-strict.ps1):  agent-strict on|off|status
+exec wsl.exe -d "${AGENT_SANDBOX:-agent-sandbox}" -u root -e /usr/local/sbin/sandbox-ctl strict "${1:-status}"

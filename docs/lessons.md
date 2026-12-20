@@ -35,3 +35,15 @@ Hermes sends `reasoning_effort: "medium"` by default. A Qwen-family chat templat
 ## 7. A "use the other agent" rule needs to be firm
 
 Told "hand coding to OpenCode", Hermes still did a small coding job itself, because it judged it simple. The rule "all code goes to OpenCode, however small; never edit code files yourself" made it delegate.
+
+## 8. Containers and no_new_privs don't mix on WSL
+
+Rootless Podman maps user IDs with `newuidmap`, a setuid program. With `no_new_privs` set on the agent, setuid can't raise privileges, so the mapping fails. Podman's single-ID fallback then failed in the container runtime on WSL's cgroup mount. Removing `no_new_privs` would weaken a wall for every process the agent starts, so containers are left out.
+
+## 9. Bring sshd inside the walls, not the other way round
+
+For VS Code Remote-SSH, sshd itself runs inside the agent's network namespace, and its `ForceCommand` adds `no_new_privs`. A login therefore lands in the same walls as the normal shell (one interface, proxy-only internet, no sudo). Only one bridged port reaches it.
+
+## 10. Your monitor can undo your tests
+
+An old monitor matched distro names by prefix ("agent-sandbox*"). Whenever a test distro called "agent-sandbox-test" ran, the monitor started the real sandbox, which then held the proxy port. Match names exactly.

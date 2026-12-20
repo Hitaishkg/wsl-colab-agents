@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 OPS=$HOME/agent-ops
 mkdir -p "$OPS/logs"; chmod 700 "$OPS" "$OPS/logs"
-install -m 700 lib.sh start.sh stop.sh up.sh watchdog.sh remote_start.sh "$OPS/"
+install -m 700 lib.sh start.sh stop.sh up.sh watchdog.sh remote_start.sh agent-strict "$OPS/"
 install -m 600 logproxy.py "$OPS/"
 install -m 700 ../evals/metrics.py "$OPS/"
 [ -f "$OPS/ops.env" ] && echo "kept your existing $OPS/ops.env" || install -m 600 ops.env.example "$OPS/ops.env"

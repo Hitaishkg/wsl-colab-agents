@@ -1,0 +1,19 @@
+# Starter allowlist for strict mode (sandbox-ctl strict on). A domain also allows its subdomains.
+# Code and packages
+github.com
+githubusercontent.com
+githubassets.com
+pypi.org
+pythonhosted.org
+npmjs.org
+npmjs.com
+nodejs.org
+crates.io
+static.rust-lang.org
+astral.sh
+ubuntu.com
+# Search used by Hermes (ddgs)
+duckduckgo.com
+# Model downloads
+huggingface.co
+hf.co

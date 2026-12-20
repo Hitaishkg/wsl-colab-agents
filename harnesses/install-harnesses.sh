@@ -39,6 +39,9 @@ for kv in "model.provider custom" "model.base_url $MODEL_URL" "model.default loc
           "web.search_backend ddgs"; do
   hermes config set $kv </dev/null >/dev/null && echo "hermes: $kv"
 done
+# Commands that send mail or post publicly stay blocked even with approvals off (sandbox-ctl approvals off).
+# Hermes matches these against terminal commands only; mail or posts sent through a browser are not covered.
+hermes config set approvals.deny '["*sendmail*", "*smtplib*", "*swaks*", "*mailx *", "*mutt *", "*smtp://*", "*smtps://*", "*gh issue create*", "*gh pr create*", "*gh release create*", "*gh gist create*", "*himalaya*send*", "*himalaya*reply*", "*himalaya*forward*"]' </dev/null >/dev/null && echo "hermes: approvals.deny (mail, public posting)"
 # Reasoning level: Qwen-style templates accept low/high/xhigh only, not Hermes's default "medium".
 sed -i 's/^  reasoning_effort: "medium"$/  reasoning_effort: "high"/' ~/.hermes/config.yaml
 grep -q OPENAI_API_KEY ~/.hermes/.env 2>/dev/null || echo "OPENAI_API_KEY=local-no-key" >> ~/.hermes/.env

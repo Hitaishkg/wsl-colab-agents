@@ -13,6 +13,10 @@ while ($true) {
     $out = @()
     $out += ('AGENT MONITOR  {0}   sandbox: {1}   disk: {2:N1} GB   (Ctrl+C to close, kill switch: windows\kill.ps1)' -f `
         (Get-Date -Format 'HH:mm:ss'), $(if ($running) { 'RUNNING' } else { 'stopped' }), ((Get-Item $vhd -ErrorAction SilentlyContinue).Length / 1GB))
+    if ($running) {
+        $strict = (wsl -d $Name -u root -e /usr/local/sbin/sandbox-ctl strict status 2>$null) -join ' '
+        $out += "network: $strict   (switch: .\windows\agent-strict.ps1 on|off)"
+    }
     $out += '', '-- Agent processes (top by CPU: pid, running for, %cpu, memory KB, command) --'
     if ($running) {
         # Asking only while it runs, so the monitor never starts the sandbox by itself.

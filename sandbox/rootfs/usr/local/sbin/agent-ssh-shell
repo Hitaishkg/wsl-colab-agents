@@ -1,0 +1,5 @@
+#!/bin/bash
+# sshd's ForceCommand for the agent (sandbox-ctl ssh on). sshd already runs inside the agent's private
+# network; this adds no_new_privs, so nothing started over SSH can gain privileges through setuid programs.
+if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec setpriv --no-new-privs -- /bin/bash -l -c "$SSH_ORIGINAL_COMMAND"; fi
+exec setpriv --no-new-privs -- /bin/bash -l
