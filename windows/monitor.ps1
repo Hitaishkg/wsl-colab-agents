@@ -16,6 +16,9 @@ while ($true) {
     if ($running) {
         $strict = (wsl -d $Name -u root -e /usr/local/sbin/sandbox-ctl strict status 2>$null) -join ' '
         $out += "network: $strict   (switch: .\windows\agent-strict.ps1 on|off)"
+        $rootm = ((wsl -d $Name -u root -- cat /etc/agent-sandbox/root-mode 2>$null) -join '').Trim()
+        if (-not $rootm) { $rootm = 'off' }
+        $out += "root access: $rootm   (switch: .\windows\agent-root.ps1 apt|full on|off)"
     }
     $out += '', '-- Agent processes (top by CPU: pid, running for, %cpu, memory KB, command) --'
     if ($running) {

@@ -11,6 +11,9 @@ sandbox-ctl status
 sandbox-ctl net open|allowlist|offline        open: any public site (default). allowlist: only listed domains. offline: nothing.
 sandbox-ctl strict on|off|status                 on = allowlist mode (seeds a starter list if empty); off = open
 sandbox-ctl approvals on|off|status              harness prompts before commands (off: none, deny rules still apply)
+sandbox-ctl root apt|full on [minutes] | off | status   give the agent sudo (OFF by default; auto-revokes, default 30 min)
+     apt  = passwordless sudo for the package manager only (apt/apt-get/dpkg), no root shell
+     full = full sudo. While on, in-distro root can mount your C: drive and re-enable interop. Egress proxy still holds.
 sandbox-ctl allow <domain> | unallow <domain>  edit the allowlist (a domain also allows its subdomains)
 sandbox-ctl deny <domain>  | undeny <domain>   always refuse a domain, in any mode
 sandbox-ctl secret set <name> <https://upstream> <header> [prefix]   key read from stdin; agent uses http://127.0.0.1:4100/<name>/...
@@ -116,6 +119,39 @@ PY
            pkill -f "agentns/$p.sock" || true; pkill -f "agentns/out-$p.sock" || true; pkill -f "TCP-LISTEN:$p,bind" || true
            rm -f "/run/agentns/$p.sock" "/run/agentns/out-$p.sock"; echo "closed port $p";;
       *) usage; exit 1;; esac;;
+  root)
+    RM="$C/root-mode"; SUD=/etc/sudoers.d/agent-root; TPID="$C/root-timer.pid"; RLOG=/var/log/agent-egress/root-toggle.log
+    rootlog() { echo "$(date -u +%FT%TZ) root $*" >> "$RLOG" 2>/dev/null || true; }
+    canceltimer() { if [ -f "$TPID" ]; then kill "$(cat "$TPID")" 2>/dev/null || true; rm -f "$TPID"; fi; }
+    revoke() { rm -f "$SUD"; echo off > "$RM"; chmod 644 "$RM"; canceltimer; }
+    case "${1:-status}" in
+      apt|full)
+        lvl=$1; act=${2:-on}; mins=${3:-30}
+        if [ "$act" = off ]; then revoke; rootlog "$lvl off"; echo "root access OFF"; exit 0; fi
+        [ "$act" = on ] || { usage; exit 1; }
+        [[ "$mins" =~ ^[0-9]+$ ]] && [ "$mins" -ge 1 ] && [ "$mins" -le 1440 ] || { echo "timeout: 1-1440 minutes"; exit 1; }
+        canceltimer
+        if [ "$lvl" = apt ]; then printf 'agent ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/apt, /usr/bin/dpkg\n' > "$SUD"
+        else printf 'agent ALL=(ALL) NOPASSWD: ALL\n' > "$SUD"; fi
+        chmod 440 "$SUD"
+        visudo -cf "$SUD" >/dev/null 2>&1 || { rm -f "$SUD"; echo "sudoers validation failed; nothing changed"; exit 1; }
+        echo "$lvl" > "$RM"; chmod 644 "$RM"
+        setsid bash -c "sleep $((mins*60)); [ \"\$(cat '$RM' 2>/dev/null)\" = '$lvl' ] && /usr/local/sbin/sandbox-ctl root $lvl off >/dev/null 2>&1" </dev/null >/dev/null 2>&1 &
+        echo $! > "$TPID"
+        rootlog "$lvl on ${mins}min"
+        echo "root access: $lvl, for $mins min. Applies to NEW agent shells (restart hermes/opencode). Auto-revokes after $mins min."
+        if [ "$lvl" = full ]; then
+          echo "NOTE: full sudo lets in-distro root mount your C: drive and re-enable interop while it is on."
+          echo "      The external egress proxy still blocks private ranges regardless. In full mode the agent can"
+          echo "      cancel the auto-revoke itself, so turn it off yourself when done: sandbox-ctl root full off."
+        fi;;
+      off) revoke; rootlog "off"; echo "root access OFF";;
+      status)
+        m=$(cat "$RM" 2>/dev/null || echo off); echo "root access : $m"
+        if [ -f "$SUD" ]; then echo "sudo grant  : $(cat "$SUD")"; fi
+        if [ -f "$TPID" ] && kill -0 "$(cat "$TPID")" 2>/dev/null; then echo "auto-revoke : timer active (pid $(cat "$TPID"))"; fi;;
+      *) usage; exit 1;;
+    esac;;
   limits)
     if [ "${1:-}" = off ]; then rm -f "$C/limits"; echo "limits off (new shells)";
     else [[ "${1:-}" =~ ^[0-9]+[KMG]$ ]] && [[ "${2:-}" =~ ^[0-9]+$ ]] || { usage; exit 1; }
@@ -127,7 +163,8 @@ PY
     echo "key routes   : $(python3 -c 'import json;print(" ".join(json.load(open("/etc/agent-sandbox/secrets.json"))))' 2>/dev/null)"
     echo "shares       : $(cut -d'|' -f1,3 $C/shares 2>/dev/null | tr '\n' ' ')"
     echo "ports in/out : $(cat $C/ports-in 2>/dev/null | tr '\n' ' ')/ $(cat $C/ports-out 2>/dev/null | tr '\n' ' ')"
-    echo "limits       : $(cat $C/limits 2>/dev/null || echo none)";;
+    echo "limits       : $(cat $C/limits 2>/dev/null || echo none)"
+    echo "root access  : $(cat $C/root-mode 2>/dev/null || echo off)";;
   project-in)
     n=${1:?name}; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad name"; exit 1; }; br=${2:-}
     [ -e "/home/agent/projects/$n" ] && { echo "already there: /home/agent/projects/$n (remove it or pick another name)"; exit 3; }

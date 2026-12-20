@@ -80,6 +80,23 @@ git -C $T fetch -q /tmp/rt-out.bundle +review-out:refs/heads/agent/rt-test && [ 
 A "cd projects/rt-test && git status --porcelain" | grep -q "^ M f" && ok "agent's working tree left as it was" || bad "agent's tree changed"
 rm -rf $T /tmp/rt.bundle /tmp/rt.patch /tmp/rt-out.bundle /home/agent/projects/rt-test
 
-rm -rf $C && cp -a /tmp/ctl-backup $C && rm -rf /tmp/ctl-backup
+echo "-- root access toggle"
+ctl root off
+[ "$(A "sudo -n true 2>/dev/null && echo Y || echo N")" = N ] && ok "no sudo when root access is off" || bad "agent has sudo while off"
+ctl root apt on 30
+[ "$(A "sudo -n apt-get --version >/dev/null 2>&1 && echo Y || echo N")" = Y ] && ok "apt mode: package-manager sudo works" || bad "apt mode: apt sudo failed"
+[ "$(A "sudo -n bash -c id >/dev/null 2>&1 && echo Y || echo N")" = N ] && ok "apt mode: a general root shell is refused" || bad "apt mode: got a root shell"
+/usr/local/sbin/sandbox-ctl root status | grep -q "auto-revoke : timer active" && ok "apt mode: auto-revoke timer is armed" || bad "auto-revoke timer not armed"
+ctl root full on 30
+before=$(grep -c '"verdict": "blocked-private"' /var/log/agent-egress/egress.jsonl)
+A "curl -s -o /dev/null -m 8 http://10.0.0.1 || true" >/dev/null 2>&1
+[ "$(grep -c '"verdict": "blocked-private"' /var/log/agent-egress/egress.jsonl)" -gt "$before" ] && ok "full mode: egress proxy still blocks a private address" || bad "full mode: private address not blocked"
+rc=$(A "sudo -n bash -c 'curl -s -m 6 https://example.com >/dev/null 2>&1; echo \$?'" | tr -cd '0-9')
+[ -n "$rc" ] && [ "$rc" != 0 ] && ok "full mode: even in-distro root cannot bypass the proxy" || bad "full mode: root reached the internet directly (rc=$rc)"
+ctl root off
+[ "$(A "sudo -n true 2>/dev/null && echo Y || echo N")" = N ] && ok "'root off' revokes sudo" || bad "sudo still works after off"
+[ -f /etc/sudoers.d/agent-root ] && bad "sudoers file left behind after off" || ok "sudoers grant removed after off"
+
+rm -rf $C && cp -a /tmp/ctl-backup $C && rm -rf /tmp/ctl-backup; /usr/local/sbin/sandbox-ctl root off >/dev/null 2>&1
 echo; echo "feature tests: $P passed, $F failed"
 [ $F = 0 ]

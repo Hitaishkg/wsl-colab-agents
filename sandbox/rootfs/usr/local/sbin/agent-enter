@@ -14,7 +14,13 @@ if [ -f /etc/agent-sandbox/limits ] && read -r MEM CPUS < /etc/agent-sandbox/lim
   else LIM=" (limits could not be applied)"; fi
 fi
 MODE=$(cat /etc/agent-sandbox/mode 2>/dev/null || echo open)
-[ -t 1 ] && printf "\n  Agent sandbox: you are \"agent\" (no root). Internet: %s, logged.%s Type opencode or hermes.\n\n" "$MODE" "$LIM"
-exec ip netns exec agentns setpriv --reuid=23456 --regid=23456 --init-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
+# Root access (sandbox-ctl root): off by default. When on, drop the hardening that stops sudo
+# from elevating (no_new_privs and the capability bounding set). The agent stays inside agentns
+# either way, so the egress proxy still contains all network no matter what root does in-distro.
+ROOTMODE=$(cat /etc/agent-sandbox/root-mode 2>/dev/null || echo off)
+HARDEN="--no-new-privs --inh-caps=-all --bounding-set=-all"; WHO='you are "agent" (no root)'
+if [ "$ROOTMODE" != off ]; then HARDEN=""; WHO="you are \"agent\" WITH SUDO ($ROOTMODE) -- root access is ON"; fi
+[ -t 1 ] && printf "\n  Agent sandbox: %s. Internet: %s, logged.%s Type opencode or hermes.\n\n" "$WHO" "$MODE" "$LIM"
+exec ip netns exec agentns setpriv --reuid=23456 --regid=23456 --init-groups $HARDEN \
   env -i HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash TERM="${TERM:-xterm-256color}" LANG=C.UTF-8 \
   PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin bash -l "$@"

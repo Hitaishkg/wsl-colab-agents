@@ -38,7 +38,7 @@ The walls, and what each one stops:
 | Policy, secrets and limits are root-owned | The agent changing its own rules |
 | `iptables` rules on the agent's user | A second layer if anything runs outside the namespace |
 
-`sandbox-check` (inside the sandbox, as the agent) tests each wall: 22 checks. `sandbox-test-features` (as root) tests every owner control end to end: 29 checks.
+`sandbox-check` (inside the sandbox, as the agent) tests each wall: 22 checks. `sandbox-test-features` (as root) tests every owner control end to end: 37 checks.
 
 ## Owner controls
 
@@ -56,6 +56,7 @@ All of these are root-only. From Windows use `.\windows\sandbox.ps1 <command>`; 
 | CPU and RAM | `sandbox.ps1 limits 6G 4` | A cgroup for the agent's shells. The agent is killed if it exceeds the memory limit. Applies to new shells. |
 | VS Code | `.\windows\Enable-RemoteSSH.ps1` | Remote-SSH to `agent@127.0.0.1:2222`, key only. sshd runs inside the agent's namespace, with `no_new_privs`. Your `~/.ssh/config` isn't changed: the lines to add are printed. CPU/RAM limits don't apply to SSH sessions. |
 | Prompts | `.\windows\agent-approvals.ps1 on\|off\|status` | Whether the harnesses ask before running commands. Hermes's hardline blocklist and the deny rules for sending mail or posting by command apply either way; mail sent through a browser isn't covered. The walls are the security; prompts are a convenience. The agent owns its config files, so it could change this itself. |
+| Root access | `.\windows\agent-root.ps1 apt\|full on [minutes]\|off\|status` | Off by default. `apt`: passwordless sudo for the package manager only (`apt`/`apt-get`/`dpkg`), no general root shell, so the drive and interop walls stay intact. `full`: full sudo, for when you want the agent to install or configure freely. Both auto-revoke (default 30 min) and every grant/revoke is logged; the monitor shows the current state. Controlled only from the root side (Windows / your main distro); the agent cannot grant itself root. Applies to **new** agent shells, so restart `hermes`/`opencode` after switching it on. **Full mode opens the drive wall:** while it is on, in-distro root can mount your `C:` drive and re-enable Windows interop. The external egress proxy still contains all network either way (the agent stays in its namespace, whose only way out is the logged proxy), and in full mode the agent can cancel its own auto-revoke, so turn it off yourself when done. |
 
 Not included: containers inside the sandbox. Rootless Podman needs a setuid helper that `no_new_privs` blocks, and its fallback mode fails on WSL's cgroup setup. Making it work would mean loosening a wall.
 
@@ -66,6 +67,7 @@ Read this before trusting it with anything.
 - **Kernel exploits.** All WSL distros share one Linux kernel and one VM, so a kernel exploit escapes the sandbox. If you need protection from that, use a real VM.
 - **Shared memory cap.** WSL's memory limit is shared across distros. Use `limits` to keep the agent under it.
 - **Data sent to public sites.** In open mode the agent can send data to any public site. The monitor shows how much went where, but it doesn't stop it. Use strict mode, and never give the agent your real accounts, keys or personal data.
+- **Full root mode opens the drive wall.** `agent-root full on` lets in-distro root mount your `C:` drive and re-enable interop while it is on. Use `apt` mode when you only need package installs, keep the window short, and pair it with strict mode. Network stays contained by the egress proxy in both modes.
 - **No anonymity.** Traffic leaves from your own IP address.
 - **One sandbox at a time.** WSL distros share one network stack.
 - **Anyone on Windows can open a root shell in it** (`wsl -d agent-sandbox -u root`). The threat model is the agent, not you.
@@ -133,7 +135,7 @@ sandbox/     install.sh (root, inside the new distro), rootfs/ (boot, netns, pro
 harnesses/   install-harnesses.sh (agent user, pinned versions), opencode.json, Hermes routing rules
 colab/       optional on-demand GPU: up/start/stop/watchdog, logging proxy, model settings, agent-strict
 evals/       tasks, runner and scorers, front-door test, metrics, RESULTS.md
-windows/     New-AgentSandbox, agent, sandbox, agent-strict, agent-approvals, Push/Pull-Project, Enable-RemoteSSH,
+windows/     New-AgentSandbox, agent, sandbox, agent-strict, agent-approvals, agent-root, Push/Pull-Project, Enable-RemoteSSH,
              monitor, watch-run, kill, Save-Checkpoint, reset-sandbox
 ```
 
