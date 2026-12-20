@@ -19,7 +19,7 @@ open_tunnel() {
     -L "127.0.0.1:$TUNNEL_PORT:127.0.0.1:$MODEL_PORT" "root@colab-$SESSION" \
     </dev/null >>"$LOGS/tunnel.log" 2>&1 &
   echo $! >"$OPS/tunnel.pid"
-  for _ in $(seq 20); do local_healthy && { log "tunnel up (pid $(tunnel_pid))"; return 0; }; sleep 1; done
+  for _ in $(seq 60); do local_healthy && { log "tunnel up (pid $(tunnel_pid))"; return 0; }; sleep 1; done
   log "tunnel did not come up"; return 1
 }
 close_tunnel() {

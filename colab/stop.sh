@@ -8,6 +8,7 @@ if [ -f "$OPS/watchdog.pid" ]; then
   rm -f "$OPS/watchdog.pid"
 fi
 close_tunnel
+pkill -u "$USER" -f "[l]ogproxy.py" 2>/dev/null && log "logging proxy stopped" || true
 if session_alive; then c stop -s "$SESSION" | tail -1 >&2; log "runtime '$SESSION' deleted"; fi
 for i in 1 2 3; do
   u=$(c usage)

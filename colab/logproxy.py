@@ -26,9 +26,12 @@ lock = threading.Lock()
 DATA_URL = re.compile(r"data:image/[a-zA-Z+.-]+;base64,[A-Za-z0-9+/=]+")
 
 def stamp():
-    tmp = os.path.join(LOGS, ".last_request.tmp")
-    with open(tmp, "w") as f: f.write(str(int(time.time())))
-    os.replace(tmp, os.path.join(LOGS, "last_request"))
+    tmp = os.path.join(LOGS, f".last_request.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w") as f: f.write(str(int(time.time())))
+        os.replace(tmp, os.path.join(LOGS, "last_request"))
+    except OSError:
+        pass
 
 def write(rec):
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
